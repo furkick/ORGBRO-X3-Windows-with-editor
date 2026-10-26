@@ -92,6 +92,10 @@ with no saving and reloading of PNGs in between.
   window.
 * **Image blocks** show a thumbnail and have **brightness and contrast** controls for better
   dithering.
+* **Crop and ✂ Trim border.** Each image block has crop controls (left, top, right, bottom %).
+  *Trim border* removes a plain frame or background around a picture. Dark frames (e.g. a
+  mock-up or screenshot of a label on a dark background) are trimmed automatically when you add
+  the image, so it prints edge to edge instead of with black bars.
 * **Number boxes** next to every slider.
 * **Visual label-size picker** that draws each sticker to scale, round ones included.
 * **Pinned print bar** showing what will print ("3 × Ø40 mm round labels · ~129 mm") with

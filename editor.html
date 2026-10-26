@@ -1186,8 +1186,13 @@
             reader.onload = async () => {
                 try {
                     const imageId = await registerImage(reader.result);
+                    const found = detectBorder(images[imageId].el);
+                    const autoTrim = found && found.bgLum < 200;     // dark/coloured frame: almost never wanted on a print
                     addBlock({ id: nextId++, type: 'image', imageId, fileName: file.name || 'Pasted image', scalePercent: 100,
-                               align: 'center', repeatImage: 1, spaceAfter: 15, brightness: 0, contrast: 0 });
+                               align: 'center', repeatImage: 1, spaceAfter: 15, brightness: 0, contrast: 0,
+                               crop: autoTrim ? found.crop : null });
+                    if (autoTrim) toast('Trimmed the dark frame around the image so it prints edge to edge (Ctrl+Z to undo).', 'ok');
+                    else if (found) toast('This image has a plain border — use ✂ Trim border on the image block to remove it.');
                 } catch (e) { toast('That image could not be opened.', 'error'); }
                 resolve();
             };
@@ -1354,6 +1359,14 @@
                         ${slider(block, 'brightness', 'Brightness', -100, 100, 0)}
                         ${slider(block, 'contrast', 'Contrast', -100, 100, 0)}
                     </div>
+                    <div class="controls-row">
+                        <span title="Cut this much off each edge of the image">Crop %</span>
+                        ${['l', 't', 'r', 'b'].map(k => `<label title="${{ l: 'Left', t: 'Top', r: 'Right', b: 'Bottom' }[k]}">${{ l: 'L', t: 'T', r: 'R', b: 'B' }[k]}
+                            <input type="number" min="0" max="45" step="0.5" style="width:56px" value="${+((cropOf(block)[k] * 100).toFixed(1))}"
+                                   onchange="setCrop(${block.id}, '${k}', this.value)"></label>`).join('')}
+                        <button class="btn-small" onclick="trimBorder(${block.id})" title="Remove a plain border or background frame around the image">✂ Trim border</button>
+                        ${block.crop ? `<button class="btn-small" onclick="updateBlock(${block.id}, 'crop', null, {ui: true})">Reset</button>` : ''}
+                    </div>
                     <div class="controls-row">${spaceInput(block)}</div>`;
             } else if (block.type === 'code') {
                 const isQr = block.kind === 'qr';
@@ -1473,13 +1486,91 @@
         return v;
     }
 
-    function processImage(el, w, h, settings, brightness = 0, contrast = 0) {
+    // ---- image cropping / border trimming -------------------------------------
+    function cropOf(block) {
+        const c = block.crop || {};
+        const f = v => Math.min(0.45, Math.max(0, +v || 0));
+        return { l: f(c.l), t: f(c.t), r: f(c.r), b: f(c.b) };
+    }
+    function setCrop(id, side, pct) {
+        const b = findBlock(id);
+        if (!b) return;
+        const c = cropOf(b);
+        c[side] = Math.min(45, Math.max(0, num(pct, 0))) / 100;
+        updateBlock(id, 'crop', (c.l || c.t || c.r || c.b) ? c : null, { ui: true });
+    }
+    // Finds a plain border/background frame (the colour of the corners) around an image.
+    // Returns { crop: {l,t,r,b} as fractions, bgLum } or null if there is no real frame.
+    function detectBorder(el) {
+        const scale = Math.min(1, 1000 / Math.max(el.width, el.height));
+        const w = Math.max(1, Math.round(el.width * scale)), h = Math.max(1, Math.round(el.height * scale));
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const x = c.getContext('2d', { willReadFrequently: true });
+        x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+        x.drawImage(el, 0, 0, w, h);
+        const d = x.getImageData(0, 0, w, h).data;
+        const lum = new Float32Array(w * h);
+        for (let i = 0, p = 0; p < lum.length; i += 4, p++) lum[p] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        const corners = [lum[0], lum[w - 1], lum[(h - 1) * w], lum[h * w - 1]].sort((a, b) => a - b);
+        const bg = (corners[1] + corners[2]) / 2;
+        if (corners[3] - corners[0] > 60) return null;                 // corners disagree: no uniform frame
+        const tol = 40;
+        const rowFrac = (y, x0 = 0, x1 = w) => { let n = 0; for (let xx = x0; xx < x1; xx++) if (Math.abs(lum[y * w + xx] - bg) <= tol) n++; return n / Math.max(1, x1 - x0); };
+        const colFrac = (xx, y0 = 0, y1 = h) => { let n = 0; for (let y = y0; y < y1; y++) if (Math.abs(lum[y * w + xx] - bg) <= tol) n++; return n / Math.max(1, y1 - y0); };
+        let t = 0, b = h - 1, l = 0, r = w - 1;
+        while (t < b && rowFrac(t) >= 0.97) t++;
+        while (b > t && rowFrac(b) >= 0.97) b--;
+        while (l < r && colFrac(l, t, b + 1) >= 0.97) l++;
+        while (r > l && colFrac(r, t, b + 1) >= 0.97) r--;
+        // shave soft edges (shadows, anti-aliasing) that are still mostly frame-coloured
+        const maxShave = Math.ceil(Math.max(w, h) * 0.02);
+        for (let i = 0; i < maxShave && t < b && rowFrac(t, l, r + 1) > 0.5; i++) t++;
+        for (let i = 0; i < maxShave && b > t && rowFrac(b, l, r + 1) > 0.5; i++) b--;
+        for (let i = 0; i < maxShave && l < r && colFrac(l, t, b + 1) > 0.5; i++) l++;
+        for (let i = 0; i < maxShave && r > l && colFrac(r, t, b + 1) > 0.5; i++) r--;
+        if (r - l < w * 0.1 || b - t < h * 0.1) return null;          // nearly everything matched: not a frame
+        // shave blended edge lines (half frame, half picture) that are closer to the frame colour than the picture
+        const rowMean = (y) => { let sum = 0; for (let xx = l; xx <= r; xx++) sum += lum[y * w + xx]; return sum / (r - l + 1); };
+        const colMean = (xx) => { let sum = 0; for (let y = t; y <= b; y++) sum += lum[y * w + xx]; return sum / (b - t + 1); };
+        let inner = 0;
+        for (let y = t + Math.floor((b - t) / 4); y <= b - Math.floor((b - t) / 4); y++) inner += rowMean(y);
+        inner /= Math.max(1, (b - t + 1) - 2 * Math.floor((b - t) / 4));
+        const closerToFrame = v => Math.abs(v - bg) < Math.abs(v - inner) + 25;
+        const startT = t, startB = b, startL = l, startR = r;
+        for (let i = 0; i < maxShave && t < b && closerToFrame(rowMean(t)); i++) t++;
+        for (let i = 0; i < maxShave && b > t && closerToFrame(rowMean(b)); i++) b--;
+        for (let i = 0; i < maxShave && l < r && closerToFrame(colMean(l)); i++) l++;
+        for (let i = 0; i < maxShave && r > l && closerToFrame(colMean(r)); i++) r--;
+        // plus one safety pixel on every side that had a frame (invisible, but kills hairlines)
+        if (startT > 0 || t > startT) t++;
+        if (startB < h - 1 || b < startB) b--;
+        if (startL > 0 || l > startL) l++;
+        if (startR < w - 1 || r < startR) r--;
+        const crop = { l: l / w, t: t / h, r: (w - 1 - r) / w, b: (h - 1 - b) / h };
+        if (Math.max(crop.l, crop.t, crop.r, crop.b) < 0.01) return null;
+        for (const k in crop) crop[k] = Math.min(0.45, Math.round(crop[k] * 1000) / 1000);
+        return { crop, bgLum: bg };
+    }
+    function trimBorder(id) {
+        const b = findBlock(id), img = b && images[b.imageId];
+        if (!img) return;
+        const found = detectBorder(img.el);
+        if (!found) { toast('No plain border found around this image.'); return; }
+        updateBlock(id, 'crop', found.crop, { ui: true });
+        const pct = v => Math.round(v * 100);
+        toast(`Trimmed the border (left ${pct(found.crop.l)}%, top ${pct(found.crop.t)}%, right ${pct(found.crop.r)}%, bottom ${pct(found.crop.b)}%).`, 'ok');
+    }
+
+    function processImage(el, w, h, settings, brightness = 0, contrast = 0, crop = null) {
         const c = document.createElement('canvas');
         c.width = w; c.height = h;
         const x = c.getContext('2d', { willReadFrequently: true });
         x.fillStyle = '#ffffff';              // transparent PNG areas print as white, not black
         x.fillRect(0, 0, w, h);
-        x.drawImage(el, 0, 0, w, h);
+        const c0 = crop || { l: 0, t: 0, r: 0, b: 0 };
+        const sx = el.width * c0.l, sy = el.height * c0.t;
+        x.drawImage(el, sx, sy, Math.max(1, el.width * (1 - c0.l - c0.r)), Math.max(1, el.height * (1 - c0.t - c0.b)), 0, 0, w, h);
         const imgData = x.getImageData(0, 0, w, h);
         const d = imgData.data;
         const gray = new Float32Array(w * h);
@@ -1579,13 +1670,15 @@
                 const img = images[block.imageId];
                 if (!img) return;
                 const tw = Math.max(1, Math.floor(designW * (block.scalePercent || 100) / 100));
-                const th = Math.max(1, Math.floor(img.el.height * tw / img.el.width));
+                const cr = cropOf(block);
+                const srcW = img.el.width * (1 - cr.l - cr.r), srcH = img.el.height * (1 - cr.t - cr.b);
+                const th = Math.max(1, Math.floor(srcH * tw / srcW));
                 let x = (designW - tw) / 2;
                 if (block.align === 'left') x = Math.min(sideMargin, designW - tw);
                 if (block.align === 'right') x = Math.max(0, designW - sideMargin - tw);
                 const br = block.brightness || 0, ct = block.contrast || 0;
-                const bmp = draw ? cacheGet(`img|${block.imageId}|${tw}|${th}|${settings.dither}|${settings.threshold}|${br}|${ct}`,
-                                            () => processImage(img.el, tw, th, settings, br, ct)) : null;
+                const bmp = draw ? cacheGet(`img|${block.imageId}|${tw}|${th}|${settings.dither}|${settings.threshold}|${br}|${ct}|${cr.l},${cr.t},${cr.r},${cr.b}`,
+                                            () => processImage(img.el, tw, th, settings, br, ct, cr)) : null;
                 for (let i = 0; i < (block.repeatImage || 1); i++) {
                     if (draw) { ctx.drawImage(bmp, Math.round(x), Math.round(y)); rec(block.id, x, y, tw, th); }
                     y += th + space; lastSpace = space;
