@@ -23,13 +23,13 @@ if /i "%~1"=="onefile" set "MODE=--onefile"
 
 rem ---- Pick a 64-bit Python (3.12 preferred; pythonnet/pywebview support it best)
 set "PY="
-for %%V in (3.12-64 3.13-64 3.11-64 3.10-64) do (
+for %%V in (3.12-64 3.13-64 3.14-64 3.11-64 3.10-64) do (
     if not defined PY (
         py -%%V -c "import sys" >nul 2>&1 && set "PY=py -%%V"
     )
 )
 if not defined PY (
-    echo ERROR: No 64-bit Python 3.10 - 3.13 found.
+    echo ERROR: No 64-bit Python 3.10 - 3.14 found.
     echo Install Python 3.12 x64 from https://www.python.org/downloads/windows/
     echo and tick "Add python.exe to PATH" during setup, then run this again.
     pause

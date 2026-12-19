@@ -260,7 +260,7 @@ class BleWorker:
         return fut.result(timeout)
 
 
-async def scan(timeout=6.0):
+async def scan(timeout=6.0, name_pattern=KNOWN_NAME, use_cat_services=True):
     """Find nearby BLE devices. Cat printers are flagged `likely` and listed first."""
     from bleak import BleakScanner
     found = await BleakScanner.discover(timeout=timeout, return_adv=True)
@@ -268,7 +268,8 @@ async def scan(timeout=6.0):
     for device, adv in found.values():
         name = adv.local_name or device.name or ""
         uuids = [u.lower() for u in (adv.service_uuids or [])]
-        likely = SERVICE_ADVERTISED in uuids or SERVICE_PRINT in uuids or bool(KNOWN_NAME.match(name))
+        likely = ((use_cat_services and (SERVICE_ADVERTISED in uuids or SERVICE_PRINT in uuids))
+                  or bool(name_pattern.match(name)))
         if not name and not likely:
             continue
         out.append({"address": device.address, "name": name or "(unnamed)", "rssi": adv.rssi, "likely": likely})

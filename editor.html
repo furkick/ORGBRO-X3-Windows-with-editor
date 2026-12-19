@@ -265,7 +265,7 @@
                     <button id="roll80" onclick="setDoc('roll','80')">80 mm</button>
                     <button id="roll57" onclick="setDoc('roll','57')">57 mm</button>
                 </div>
-                <span id="catPaperNote" class="muted hidden" title="Cat printers have a 384-dot head">48 mm print width</span>
+                <span id="catPaperNote" class="muted hidden" title="This printer has a 384-dot head">48 mm print width</span>
                 <span style="width:10px"></span>
                 <div class="seg">
                     <button id="mediaContinuous" onclick="setDoc('media','continuous')">Continuous roll</button>
@@ -310,7 +310,7 @@
                 <div class="subtle-box">
                     <div class="row">
                         <label id="zoneOffsetWrap" title="Where the 57 mm paper starts on the 864 px print head">57 mm zone offset <input type="number" id="zoneOffset" min="0" max="249" onchange="setDevice('zoneOffset', clampInt(this.value, 0, 249, 249))"> px</label>
-                        <label title="Print-head resolution">Dots per mm <input type="number" id="dotsPerMm" min="6" max="13" step="0.01" onchange="setDevice(isCat() ? 'catDotsPerMm' : 'dotsPerMm', num(this.value, isCat() ? 8 : 10.8))"></label>
+                        <label title="Print-head resolution">Dots per mm <input type="number" id="dotsPerMm" min="6" max="13" step="0.01" onchange="setDevice(isDolewa() ? 'dolewaDotsPerMm' : isCat() ? 'catDotsPerMm' : 'dotsPerMm', num(this.value, isCat() ? 8 : 10.8))"></label>
                     </div>
                     <div class="row">
                         <button class="btn-small" onclick="printTest('calibration')">🖨 Calibration sheet</button>
@@ -355,13 +355,14 @@
                     <div class="seg" title="Which kind of printer you're using">
                         <button id="ptX3" onclick="setPrinterType('x3')">ORGBRO X3</button>
                         <button id="ptCat" onclick="setPrinterType('cat')">🐱 Cat printer (Bluetooth LE)</button>
+                        <button id="ptDolewa" onclick="setPrinterType('dolewa')">Dolewa LX-D8 (Bluetooth LE)</button>
                     </div>
                 </div>
                 <div class="row" id="catConn">
                     <select id="catSelect" style="flex:1; min-width: 190px;" onchange="chooseCat(this.value)">
                         <option value="">Click Scan to find your printer</option>
                     </select>
-                    <button class="btn-small" id="catScanBtn" onclick="scanCats()" title="Search for Bluetooth LE cat printers nearby">🔍 Scan</button>
+                    <button class="btn-small" id="catScanBtn" onclick="scanCats()" title="Search for Bluetooth LE printers nearby">🔍 Scan</button>
                 </div>
                 <div class="row" id="catQuick">
                     <label title="Print darkness (heating energy)">Darkness
@@ -419,6 +420,21 @@
                             </select>
                         </label>
                     </div>
+                    <div class="row" id="dolewaAdv">
+                        <label title="Only supported when the printer reports darkness control">Darkness
+                            <select id="dolewaDarkness" onchange="setDevice('dolewaDarkness', +this.value)">
+                                <option value="1">Lightest</option>
+                                <option value="2">Light</option>
+                                <option value="3">Normal</option>
+                                <option value="4">Dark</option>
+                                <option value="5">Darkest</option>
+                            </select>
+                        </label>
+                        <label title="Extra blank space at the end of continuous-roll layouts">End margin
+                            <input type="number" id="dolewaEndMargin" min="0" max="200" step="1" onchange="const v = clampInt(this.value, 0, 200, 20); this.value = v; setDevice('dolewaEndMargin', v)"> dots
+                        </label>
+                    </div>
+                    <div class="muted" id="dolewaAdvHelp">End margin applies to continuous rolls only; printer hardware may still leave a gap. Darkness requires printer support. The printer can override packet delay.</div>
                     <div class="row x3Adv">
                         <label>Density<span class="exp">experimental</span>
                             <select id="density" onchange="setDevice('density', +this.value)">
@@ -440,7 +456,7 @@
                         </label>
                     </div>
                     <div class="row">
-                        <label title="Pause between data packets; increase it if prints come out garbled">Packet delay <input type="number" id="packetDelay" min="0" max="0.5" step="0.01" onchange="setDevice('delay', num(this.value, 0.02))"> s</label>
+                        <label title="Pause between data packets; increase it if prints come out garbled">Packet delay <input type="number" id="packetDelay" min="0" max="0.5" step="0.01" onchange="const v = num(this.value, 0.02); setDevice(isDolewa() ? 'dolewaDelay' : 'delay', isDolewa() ? Math.max(0, Math.min(0.5, v)) : v); if (isDolewa()) this.value = device.dolewaDelay"> s</label>
                         <label class="x3Adv" title="Sends prints longer than ~9 cm as several jobs so the packet counter never wraps"><input type="checkbox" id="splitLong" onchange="setDevice('split', this.checked)"> Split long prints<span class="exp">experimental</span></label>
                     </div>
                     <details>
@@ -599,23 +615,50 @@
     if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', applyTheme);
 
     // =====================================================================
-    //  Device settings (per PC, not saved in layout files)
+    //  Device settings (printer and print settings are also saved in layout files)
     // =====================================================================
     const DEVICE_DEFAULTS = {
         port: '', dither: 'floyd', invert: false, threshold: 160, density: 85, feed: 'auto',
         delay: 0.02, split: false, showMono: true, zoneOffset: 249, dotsPerMm: 10.8,
         zoom: 'fit', previewSingle: false,
-        printerType: 'x3', catAddress: '', catName: '', catEnergy: 24000, catSpeed: 32, catFeed: 'auto', catDotsPerMm: 8,
+        printerType: 'x3', catAddress: '', catName: '', dolewaAddress: '', dolewaName: '', catEnergy: 24000, catSpeed: 32, catFeed: 'auto', catDotsPerMm: 8, dolewaDotsPerMm: 8,
+        dolewaDarkness: 3, dolewaDelay: 0.02, dolewaEndMargin: 20,
     };
     let device = { ...DEVICE_DEFAULTS };
     try { Object.assign(device, JSON.parse(lsGet('device') || '{}')); } catch (e) {}
 
-    function setDevice(key, value) {
-        device[key] = value;
+    const PROJECT_DEVICE_KEYS = [
+        'printerType', 'port', 'catAddress', 'catName', 'dolewaAddress', 'dolewaName',
+        'dither', 'invert', 'threshold', 'density', 'feed', 'delay', 'split',
+        'catEnergy', 'catSpeed', 'catFeed', 'dolewaDarkness', 'dolewaDelay', 'dolewaEndMargin',
+        'zoneOffset', 'dotsPerMm', 'catDotsPerMm', 'dolewaDotsPerMm',
+    ];
+    function projectDeviceSettings() {
+        return Object.fromEntries(PROJECT_DEVICE_KEYS.map(key => [key, device[key]]));
+    }
+    function advancedSettingsChanged() {
+        const keys = ['dither', 'invert', 'threshold'];
+        if (isDolewa()) keys.push('dolewaDarkness', 'dolewaEndMargin', 'dolewaDelay');
+        else if (isCat()) keys.push('catFeed', 'delay');
+        else keys.push('density', 'feed', 'delay', 'split');
+        return keys.some(key => device[key] !== DEVICE_DEFAULTS[key]);
+    }
+    function expandAdvancedForSettings() {
+        if (advancedSettingsChanged()) $('advDetails').open = true;
+    }
+    function deviceSettingsChanged() {
         lsSet('device', JSON.stringify(device));
+        setDirty(true);
+        scheduleAutosave();
+    }
+    function setDevice(key, value) {
+        if (device[key] === value) return;
+        device[key] = value;
+        if (PROJECT_DEVICE_KEYS.includes(key)) deviceSettingsChanged();
+        else lsSet('device', JSON.stringify(device));
         if (key === 'zoom') applyZoom();
-        if (key === 'catDotsPerMm' || key === 'dotsPerMm') bitmapCache.clear();
-        if (!['port', 'delay', 'zoom', 'catEnergy', 'catSpeed', 'catFeed', 'catAddress', 'catName', 'feed', 'density', 'split'].includes(key)) renderCanvas();
+        if (key === 'catDotsPerMm' || key === 'dolewaDotsPerMm' || key === 'dotsPerMm') bitmapCache.clear();
+        if (!['port', 'delay', 'dolewaDelay', 'dolewaDarkness', 'zoom', 'catEnergy', 'catSpeed', 'catFeed', 'catAddress', 'catName', 'feed', 'density', 'split'].includes(key)) renderCanvas();
     }
     function syncDeviceControls() {
         $('ditherMode').value = device.dither;
@@ -625,16 +668,21 @@
         $('density').value = String(device.density);
         if (!$('density').value) $('density').value = '85';
         $('feed').value = String(device.feed);
-        $('packetDelay').value = device.delay;
+        $('packetDelay').value = isDolewa() ? device.dolewaDelay : device.delay;
+        $('dolewaDarkness').value = String(device.dolewaDarkness);
+        $('dolewaEndMargin').value = device.dolewaEndMargin;
         $('splitLong').checked = !!device.split;
         $('showMono').checked = !!device.showMono;
         $('previewSingle').checked = !!device.previewSingle;
         $('zoneOffset').value = device.zoneOffset;
-        $('dotsPerMm').value = isCat() ? device.catDotsPerMm : device.dotsPerMm;
+        $('dotsPerMm').value = isDolewa() ? device.dolewaDotsPerMm : isCat() ? device.catDotsPerMm : device.dotsPerMm;
         const cat = isCat();
         $('ptX3').classList.toggle('active', !cat);
-        $('ptCat').classList.toggle('active', cat);
-        ['catConn', 'catQuick', 'catAdv', 'catPaperNote', 'calibHelpCat'].forEach(id => $(id).classList.toggle('hidden', !cat));
+        $('ptCat').classList.toggle('active', device.printerType === 'cat');
+        $('ptDolewa').classList.toggle('active', isDolewa());
+        ['catConn', 'catPaperNote', 'calibHelpCat'].forEach(id => $(id).classList.toggle('hidden', !cat));
+        ['catQuick', 'catAdv'].forEach(id => $(id).classList.toggle('hidden', device.printerType !== 'cat'));
+        ['dolewaAdv', 'dolewaAdvHelp'].forEach(id => $(id).classList.toggle('hidden', !isDolewa()));
         ['x3Conn', 'zoneOffsetWrap', 'longTestBtn', 'calibHelpX3', 'roll80'].forEach(id => $(id).classList.toggle('hidden', cat));
         document.querySelectorAll('.x3Adv').forEach(el => el.classList.toggle('hidden', cat));
         $('catEnergy').value = String(device.catEnergy);
@@ -642,9 +690,10 @@
         $('catSpeed').value = String(device.catSpeed);
         if (!$('catSpeed').value) $('catSpeed').value = '32';
         $('catFeed').value = String(device.catFeed);
-        if (!catDevices.length && device.catAddress) catDevices = [{ address: device.catAddress, name: device.catName || device.catAddress, likely: true, saved: true }];
+        if (!catDevices.length && bleAddress()) catDevices = [{ address: bleAddress(), name: bleName() || bleAddress(), likely: true, saved: true }];
         fillCatSelect();
         $('advDetails').open = !!lsGet('advOpen');
+        expandAdvancedForSettings();
         applyZoom();
     }
     function applyZoom() {
@@ -655,13 +704,16 @@
 
     // ---- printer profiles: ORGBRO X3 (864-dot head, COM port) or cat printer (384-dot head, Bluetooth LE)
     const CAT_HEAD_WIDTH = 384;
-    function isCat() { return device.printerType === 'cat'; }
+    function isDolewa() { return device.printerType === 'dolewa'; }
+    function isCat() { return device.printerType === 'cat' || isDolewa(); }
+    function bleAddress() { return isDolewa() ? device.dolewaAddress : device.catAddress; }
+    function bleName() { return isDolewa() ? device.dolewaName : device.catName; }
     function headWidth() { return isCat() ? CAT_HEAD_WIDTH : HEAD_WIDTH; }
     function dpm() {
-        return isCat() ? Math.min(10, Math.max(6, num(device.catDotsPerMm, 8)))
+        return isCat() ? Math.min(10, Math.max(6, num(isDolewa() ? device.dolewaDotsPerMm : device.catDotsPerMm, 8)))
                        : Math.min(13, Math.max(7, num(device.dotsPerMm, 10.8)));
     }
-    function printerLabel() { return isCat() ? 'cat printer' : 'ORGBRO X3'; }
+    function printerLabel() { return isDolewa() ? 'Dolewa LX-D8' : isCat() ? 'cat printer' : 'ORGBRO X3'; }
     function mm(v) { return Math.round(v * dpm()); }
     function zone() {
         if (isCat()) return { x: 0, w: CAT_HEAD_WIDTH };   // 48 mm printable, centred on 57/58 mm paper
@@ -874,20 +926,21 @@
             return;
         }
         if (isCat()) {
-            const addr = device.catAddress;
+            const addr = bleAddress();
+            const label = printerLabel();
             pill.className = 'pill ' + (addr ? 'on' : 'off');
-            pill.textContent = addr ? `Cat printer: ${device.catName || addr}` : 'No cat printer selected';
+            pill.textContent = addr ? `${label}: ${bleName() || addr}` : `No ${label} selected`;
             pill.title = addr ? `Bluetooth LE address ${addr}` : '';
             const needHelp = !addr || (catScanDone && !catDevices.some(d => d.likely));
             help.classList.toggle('hidden', !needHelp);
             if (needHelp) {
-                help.innerHTML = `<b>${catScanDone && !catDevices.some(d => d.likely) ? 'No cat printer found.' : 'Find your cat printer.'}</b>
+                help.innerHTML = `<b>${catScanDone && !catDevices.some(d => d.likely) ? `No ${label} found.` : `Find your ${label}.`}</b>
                     <ol>
                         <li>Make sure Bluetooth is on in Windows (cat printers use Bluetooth LE; you <b>don't</b> need to pair them in Windows Settings).</li>
                         <li>Switch the printer on and close the phone app if it is connected.</li>
                         <li>Click <b>🔍 Scan</b> and choose it from the list.</li>
                     </ol>
-                    <span class="muted">Works with printers that use the common “cat printer” protocol, e.g. GB01, GB02, GB03, MX05, MX06, MX08, MX10, YT01.</span>`;
+                    <span class="muted">${isDolewa() ? 'Select the LX-D8 from the Bluetooth scan.' : 'Works with printers that use the common “cat printer” protocol, e.g. GB01, GB02, GB03, MX05, MX06, MX08, MX10, YT01.'}</span>`;
             }
             return;
         }
@@ -925,37 +978,44 @@
         }
         const opt = d => `<option value="${escapeHtml(d.address)}">${escapeHtml(d.name)}${d.saved ? '' : ` (${escapeHtml(d.address)}${d.rssi != null ? ', ' + d.rssi + ' dBm' : ''})`}</option>`;
         const likely = catDevices.filter(d => d.likely), other = catDevices.filter(d => !d.likely);
-        sel.innerHTML = (device.catAddress ? '' : '<option value="">Choose a printer…</option>') +
-            (likely.length ? `<optgroup label="Cat printers">${likely.map(opt).join('')}</optgroup>` : '') +
+        sel.innerHTML = (bleAddress() ? '' : '<option value="">Choose a printer…</option>') +
+            (likely.length ? `<optgroup label="${escapeHtml(printerLabel())}">${likely.map(opt).join('')}</optgroup>` : '') +
             (other.length ? `<optgroup label="Other Bluetooth devices">${other.map(opt).join('')}</optgroup>` : '');
-        sel.value = device.catAddress || '';
+        sel.value = bleAddress() || '';
     }
     function chooseCat(address) {
         const d = catDevices.find(x => x.address === address);
-        device.catAddress = address || '';
-        device.catName = d ? d.name : '';
-        lsSet('device', JSON.stringify(device));
+        const addressKey = isDolewa() ? 'dolewaAddress' : 'catAddress';
+        const nameKey = isDolewa() ? 'dolewaName' : 'catName';
+        const name = d ? d.name : '';
+        if (device[addressKey] !== (address || '') || device[nameKey] !== name) {
+            device[addressKey] = address || '';
+            device[nameKey] = name;
+            deviceSettingsChanged();
+        }
         updatePrinterStatus();
     }
     async function scanCats() {
         if (!backendOnline) { toast('Printing needs the ORGBRO X3 Studio app.', 'error'); return; }
         const btn = $('catScanBtn');
+        const scanType = device.printerType;
         btn.disabled = true; btn.textContent = 'Scanning…';
         $('statusText').textContent = 'Scanning for Bluetooth LE printers (about 6 seconds)…';
         try {
-            const { devices } = await api('ble_scan', { timeout: 6 });
+            const { devices } = await api('ble_scan', { timeout: 6, printer: scanType });
+            if (device.printerType !== scanType) return;
             catDevices = devices;
             catScanDone = true;
             const likely = devices.filter(d => d.likely);
-            if (likely.length && !likely.some(d => d.address === device.catAddress)) chooseCat(likely[0].address);
-            else if (device.catAddress && !devices.some(d => d.address === device.catAddress))
-                catDevices.unshift({ address: device.catAddress, name: (device.catName || device.catAddress) + ' (not seen in this scan)', likely: true, saved: true });
+            if (likely.length && !likely.some(d => d.address === bleAddress())) chooseCat(likely[0].address);
+            else if (bleAddress() && !devices.some(d => d.address === bleAddress()))
+                catDevices.unshift({ address: bleAddress(), name: (bleName() || bleAddress()) + ' (not seen in this scan)', likely: true, saved: true });
             fillCatSelect();
             $('statusText').textContent = likely.length
-                ? `Found ${likely.length} cat printer${likely.length > 1 ? 's' : ''}: ${likely.map(d => d.name).join(', ')}.`
-                : `No cat printers found (${devices.length} other Bluetooth device${devices.length === 1 ? '' : 's'} nearby).`;
-            if (likely.length) toast(`Cat printer found: ${likely[0].name}`, 'ok');
-            else toast('No cat printer found — see the checklist in the Printer panel.', 'error');
+                ? `Found ${likely.length} ${printerLabel()} printer${likely.length > 1 ? 's' : ''}: ${likely.map(d => d.name).join(', ')}.`
+                : `No ${printerLabel()} found (${devices.length} other Bluetooth device${devices.length === 1 ? '' : 's'} nearby).`;
+            if (likely.length) toast(`Printer found: ${likely[0].name}`, 'ok');
+            else toast(`No ${printerLabel()} found — see the checklist in the Printer panel.`, 'error');
         } catch (e) {
             $('statusText').textContent = 'Bluetooth scan failed.';
             toast(e.message, 'error');
@@ -968,14 +1028,16 @@
     function setPrinterType(type) {
         if (device.printerType === type) return;
         device.printerType = type;
-        lsSet('device', JSON.stringify(device));
-        if (type === 'cat' && doc.roll !== '57') { doc.roll = '57'; ensurePresetForRoll(); commit(); }
+        catDevices = [];
+        catScanDone = false;
+        deviceSettingsChanged();
+        if (isCat() && doc.roll !== '57') { doc.roll = '57'; ensurePresetForRoll(); commit(); }
         bitmapCache.clear();
         syncDeviceControls();
         syncDocControls();
         updatePrinterStatus();
         renderCanvas();
-        toast(type === 'cat' ? 'Cat printer mode: 384-dot head, 57/58 mm paper.' : 'ORGBRO X3 mode.');
+        toast(isCat() ? `${printerLabel()} mode: 384-dot head, 57/58 mm paper.` : 'ORGBRO X3 mode.');
     }
 
     async function initBackend() {
@@ -992,15 +1054,22 @@
     }
 
     let knownPrinters = new Set();
-    function fillPorts(ports) {
+    function fillPorts(ports, autoSelect = true) {
         portList = ports;
         const sel = $('portSelect');
-        const saved = sel.value || device.port;
+        const saved = device.port;
         sel.innerHTML = ports.length
             ? ports.map(p => `<option value="${escapeHtml(p.device)}">${knownPrinters.has(p.device) ? '✓ ' : ''}${escapeHtml(p.device)} — ${escapeHtml(p.description)}</option>`).join('')
             : '<option value="">No COM ports found</option>';
-        if (saved && ports.some(p => p.device === saved)) sel.value = saved;
-        if (sel.value) setDevice('port', sel.value);
+        if (saved && !ports.some(p => p.device === saved))
+            sel.insertAdjacentHTML('afterbegin', `<option value="${escapeHtml(saved)}">${escapeHtml(saved)} — not found</option>`);
+        if (!saved && !autoSelect && ports.length)
+            sel.insertAdjacentHTML('afterbegin', '<option value="">Choose a COM port</option>');
+        if (saved || !autoSelect) sel.value = saved || '';
+        if (autoSelect && !saved && sel.value) {
+            device.port = sel.value;
+            lsSet('device', JSON.stringify(device));
+        }
         updatePrinterStatus();
     }
 
@@ -1306,8 +1375,27 @@
     }
     const KIND_LABEL = { text: 'Text', image: 'Image', code: 'Code' };
 
+    function saveTextEditorHeight(textarea) {
+        const item = textarea.closest('.block-item');
+        const block = item && findBlock(+item.dataset.id);
+        const height = parseFloat(textarea.style.height);
+        if (!block || block.type !== 'text' || !Number.isFinite(height) || height <= 0) return;
+        if (block.editorHeight === height) return;
+        block.editorHeight = height;
+        commit(true);
+    }
+    const textEditorResizeObserver = new ResizeObserver(entries => {
+        entries.forEach(entry => {
+            if (entry.target.isConnected) saveTextEditorHeight(entry.target);
+        });
+    });
+    $('blocksContainer').addEventListener('pointerup', e => {
+        if (e.target.matches('textarea')) saveTextEditorHeight(e.target);
+    });
+
     function renderUI() {
         const container = $('blocksContainer');
+        textEditorResizeObserver.disconnect();
         container.innerHTML = '';
         if (!doc.blocks.length) {
             container.innerHTML = `<div class="empty-state">This layout is empty.<br>Add a block above, paste or drop an image, or
@@ -1420,6 +1508,13 @@
                 moveBlockTo(parseInt(from, 10), index);
             });
             container.appendChild(item);
+            if (block.type === 'text') {
+                const textarea = item.querySelector('textarea');
+                if (typeof block.editorHeight === 'number' && Number.isFinite(block.editorHeight) && block.editorHeight > 0) {
+                    textarea.style.height = `${block.editorHeight}px`;
+                }
+                textEditorResizeObserver.observe(textarea);
+            }
         });
     }
     function armDrag(handle) {
@@ -1846,13 +1941,14 @@
         } else {
             let y = 20;
             cells.forEach((c, i) => { positions.push(y); y += c.canvas.height + (i < count - 1 ? doc.stickerGap : 0); });
-            height = y + 20;
+            height = y + (isDolewa() ? clampInt(device.dolewaEndMargin, 0, 200, 20) : 20);
         }
         height = Math.ceil(height);
         if (height > MAX_CANVAS_HEIGHT) { warns.add('This print is extremely long and was cut off — reduce the number of copies.'); height = MAX_CANVAS_HEIGHT; }
 
         target.width = headWidth();
-        target.height = Math.max(60, height);
+        const minHeight = isDolewa() && !labels ? 40 + clampInt(device.dolewaEndMargin, 0, 200, 20) : 60;
+        target.height = Math.max(minHeight, height);
         const ctx = target.getContext('2d');
         ctx.fillStyle = '#fff';
         ctx.fillRect(0, 0, target.width, target.height);
@@ -1945,21 +2041,25 @@
         requestAnimationFrame(() => {
             renderQueued = false;
             const single = !!device.previewSingle;
-            const { canvas, warns, total, regions } = renderPage($('canvas'), false, { single });
+            const { canvas, warns, total, regions, cellCanvas } = renderPage($('canvas'), false, { single });
             previewRegions = regions;
             // paper length always reflects the full job
-            const fullHeight = single && total > 1 ? estimateFullHeight(canvas.height, total) : canvas.height;
+            const fullHeight = single && total > 1 ? estimateFullHeight(canvas.height, total, cellCanvas.height) : canvas.height;
             const { what, lengthMm } = printSummaryText(total, fullHeight);
-            $('previewInfo').textContent = `${isCat() ? 'Cat printer · 57 mm paper (48 mm print width)' : doc.roll + ' mm roll'} · ${what}${doc.rotate ? ' · rotated 90°' : ''} · about ${lengthMm} mm of paper` +
+            $('previewInfo').textContent = `${isCat() ? printerLabel() + ' · 57 mm paper (48 mm print width)' : doc.roll + ' mm roll'} · ${what}${doc.rotate ? ' · rotated 90°' : ''} · about ${lengthMm} mm of paper` +
                 (single && total > 1 ? ' · showing the first one' : '');
-            $('printSummary').innerHTML = `<b>${escapeHtml(what)}</b> · ${isCat() ? 'cat printer' : doc.roll + ' mm roll'} · ~${lengthMm} mm`;
+            $('printSummary').innerHTML = `<b>${escapeHtml(what)}</b> · ${isCat() ? printerLabel() : doc.roll + ' mm roll'} · ~${lengthMm} mm`;
             $('previewWarn').innerHTML = warns.map(w => '⚠ ' + escapeHtml(w)).join('<br>');
             updateOverlay();
             ensureFontsLoaded().then(changed => { if (changed) renderCanvas(); });
         });
     }
-    function estimateFullHeight(singleHeight, total) {
+    function estimateFullHeight(singleHeight, total, cellHeight) {
         if (doc.media === 'labels') return total * (mm(labelDims().h) + mm(doc.labelGap));
+        if (isDolewa()) {
+            const margin = clampInt(device.dolewaEndMargin, 0, 200, 20);
+            return Math.max(40 + margin, 20 + margin + total * cellHeight + (total - 1) * doc.stickerGap);
+        }
         const cellH = singleHeight - 40;
         return 40 + total * cellH + (total - 1) * doc.stickerGap;
     }
@@ -1994,7 +2094,7 @@
         x.fillRect(8, vy, 3, Math.round(40 * D));
         x.textAlign = 'left';
         x.font = '800 24px Inter';
-        x.fillText('Cat printer', 80, vy + 10);
+        x.fillText(printerLabel(), 80, vy + 10);
         x.fillText('calibration', 80, vy + 38);
         x.font = '500 16px Inter';
         [`${W} dots · ${D} dots/mm`, `Print width ${(W / D).toFixed(1)} mm`,
@@ -2229,6 +2329,7 @@
         currentPath = null; currentName = null;
         closeModal();
         afterDocReplaced();
+        expandAdvancedForSettings();
         setDirty(true);
         toast(`Template "${t.name}" applied — edit the text in the blocks on the left.`, 'ok');
     }
@@ -2333,15 +2434,18 @@
         if (!backendOnline) { toast('Printing needs the ORGBRO X3 Studio app.', 'error'); return; }
         const cat = isCat();
         const port = $('portSelect').value;
-        if (cat && !device.catAddress) { toast('Click 🔍 Scan and choose your cat printer first.', 'error'); updatePrinterStatus(); return; }
+        if (cat && !bleAddress()) { toast(`Click 🔍 Scan and choose your ${printerLabel()} first.`, 'error'); updatePrinterStatus(); return; }
         if (!cat && !port) { toast('Choose the Bluetooth COM port of your ORGBRO X3 first (try "Find printer").', 'error'); updatePrinterStatus(); return; }
         setPrinting(true);
         $('statusText').textContent = 'Preparing print job…';
         $('progressBar').style.width = '0%';
         try {
             const common = { image: canvas.toDataURL('image/png'), delay: num(device.delay, 0.02), feed: overrides.feed ?? feedValue() };
-            await api('print', cat
-                ? { ...common, printer: 'cat', address: device.catAddress, name: device.catName,
+            await api('print', isDolewa()
+                ? { image: common.image, printer: 'dolewa', address: bleAddress(), name: bleName(),
+                    darkness: clampInt(device.dolewaDarkness, 1, 5, 3),
+                    delay: Math.max(0, Math.min(0.5, num(device.dolewaDelay, 0.02))) }
+                : cat ? { ...common, printer: 'cat', address: bleAddress(), name: bleName(),
                     speed: clampInt(device.catSpeed, 1, 255, 32), energy: clampInt(device.catEnergy, 1000, 65535, 24000) }
                 : { ...common, printer: 'x3', port,
                     density: clampInt(device.density, 0, 255, 85), split_packets: device.split ? 200 : 0 });
@@ -2406,13 +2510,28 @@
         document.title = `${currentName || 'Untitled'}${dirty ? ' •' : ''} — ORGBRO X3 Studio`;
     }
     function buildProject() {
+        document.querySelectorAll('#blocksContainer textarea').forEach(saveTextEditorHeight);
         commitNow();
         const used = {};
         doc.blocks.forEach(b => { if (b.type === 'image' && images[b.imageId]) used[b.imageId] = images[b.imageId].src; });
-        return { format: FORMAT_ID, version: 1, doc, images: used };
+        return { format: FORMAT_ID, version: 1, doc, images: used, device: projectDeviceSettings() };
     }
     async function loadProject(project, { path = null, name = null, quiet = false } = {}) {
         if (!project || project.format !== FORMAT_ID || !project.doc) throw new Error('This is not an ORGBRO X3 Studio layout file.');
+        let savedDevice = null;
+        if (project.device !== undefined) {
+            if (!project.device || typeof project.device !== 'object' || Array.isArray(project.device))
+                throw new Error('Invalid printer settings in layout.');
+            savedDevice = {};
+            for (const key of PROJECT_DEVICE_KEYS) {
+                const value = project.device[key] === undefined ? DEVICE_DEFAULTS[key] : project.device[key];
+                if (typeof value !== typeof DEVICE_DEFAULTS[key] ||
+                    (typeof value === 'number' && !Number.isFinite(value)) ||
+                    (key === 'printerType' && !['x3', 'cat', 'dolewa'].includes(value)))
+                    throw new Error(`Invalid printer setting: ${key}.`);
+                savedDevice[key] = value;
+            }
+        }
         const loaded = { ...defaultDoc(), ...project.doc };
         loaded.blocks = (project.doc.blocks || []).map(b => {
             if (b.type === 'text' && b.weight == null) b.weight = b.isBold ? 700 : 400;   // older layouts
@@ -2425,6 +2544,18 @@
                 } catch (e) { /* missing image shows a note on its block */ }
             }
         }
+        clearTimeout(commitTimer); commitTimer = null;
+        clearTimeout(autosaveTimer); autosaveTimer = null;
+        if (savedDevice) {
+            Object.assign(device, savedDevice);
+            lsSet('device', JSON.stringify(device));
+            catDevices = [];
+            catScanDone = false;
+            bitmapCache.clear();
+            fillPorts(portList, false);
+            syncDeviceControls();
+            updatePrinterStatus();
+        }
         doc = loaded;
         doc.blocks.forEach(b => { if (b.type === 'text') normaliseFontStyle(b); });
         history = []; future = []; lastSnap = JSON.stringify(doc);
@@ -2433,6 +2564,7 @@
         openBlocks.clear();
         if (doc.blocks.length <= 2) doc.blocks.forEach(b => openBlocks.add(b.id));
         afterDocReplaced();
+        expandAdvancedForSettings();
         setDirty(false);
         if (!quiet) toast(`Opened ${name || 'layout'}.`, 'ok');
     }

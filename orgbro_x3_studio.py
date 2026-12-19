@@ -32,6 +32,7 @@ if sys.stderr is None:
     sys.stderr = open(os.devnull, "w")
 
 import cat_printer as cat
+import dolewa_printer as dolewa
 import orgbro_x3_protocol as proto
 
 APP_NAME = "ORGBRO X3 Studio"
@@ -252,14 +253,15 @@ class StudioApi:
             return {"error": "Bluetooth LE support (bleak) is not installed."}
         timeout = min(max(float(payload.get("timeout", 6) or 6), 2), 20)
         try:
-            devices = self._ble_worker().run(cat.scan(timeout), timeout + 10)
+            scanner = dolewa.scan if payload.get("printer") == "dolewa" else cat.scan
+            devices = self._ble_worker().run(scanner(timeout), timeout + 10)
         except Exception as e:
             msg = str(e) or e.__class__.__name__
             if "adapter" in msg.lower() or "radio" in msg.lower() or "not available" in msg.lower():
                 msg = "Bluetooth seems to be off or missing. Turn it on in Windows Settings > Bluetooth & devices."
             return {"error": msg}
         likely = [d for d in devices if d["likely"]]
-        self._add_log(f"Bluetooth LE scan: {len(devices)} devices, {len(likely)} look like cat printers")
+        self._add_log(f"Bluetooth LE scan: {len(devices)} devices, {len(likely)} match the selected printer")
         return {"devices": devices}
 
     def print(self, payload):
@@ -268,6 +270,8 @@ class StudioApi:
                 return {"error": "A print job is already running."}
         if payload.get("printer") == "cat":
             return self._print_cat(payload)
+        if payload.get("printer") == "dolewa":
+            return self._print_dolewa(payload)
         port = (payload.get("port") or "").strip()
         if not port:
             return {"error": "Choose the printer's Bluetooth COM port first."}
@@ -321,6 +325,45 @@ class StudioApi:
 
         threading.Thread(target=worker, daemon=True).start()
         return {"ok": True, "packets": packets, "height": bw.height}
+
+    def _print_dolewa(self, payload):
+        address = (payload.get("address") or "").strip()
+        if not address:
+            return {"error": "Choose your Dolewa printer first (click Scan)."}
+        darkness = payload.get("darkness", 3)
+        delay = payload.get("delay", 0.02)
+        try:
+            dolewa.validate_settings(darkness, delay)
+        except ValueError as e:
+            return {"error": str(e)}
+        name = payload.get("name") or address
+        image = cat.load_print_image(proto.decode_data_url(payload.get("image", "")))
+        dolewa.image_packets(image)
+        self._cancel.clear()
+        self._set(state="printing", progress=0, message=f"Connecting to {name}...")
+        self._add_log(f"Dolewa printer {name} ({address}): {image.width} x {image.height} px, "
+                      f"darkness {darkness}, packet delay {delay}s")
+
+        def worker():
+            try:
+                done = self._ble_worker().run(dolewa.print_image(
+                    address, image, progress=lambda pct, msg: self._set(progress=pct, message=msg),
+                    log=self._add_log, cancel_event=self._cancel, client_factory=self.ble_client_factory,
+                    darkness=darkness, delay=delay,
+                ))
+                if done:
+                    self._set(state="done", progress=100, message="Print finished.")
+                    self._add_log("Done.")
+                else:
+                    self._set(state="cancelled", message="Print cancelled.")
+            except Exception as e:
+                msg = str(e) or e.__class__.__name__
+                self._set(state="error", message=msg)
+                self._add_log("ERROR: " + msg)
+                write_crash_log(traceback.format_exc())
+
+        threading.Thread(target=worker, daemon=True).start()
+        return {"ok": True, "height": image.height}
 
     def _print_cat(self, payload):
         address = (payload.get("address") or "").strip()
@@ -563,7 +606,7 @@ def run_browser_window(url):
 def selftest(out_path):
     """Used by CI on the frozen EXE: check bundled modules import, write the result to a file."""
     results = []
-    for mod in ("serial.tools.list_ports", "PIL.Image", "webview", "bleak", "cat_printer",
+    for mod in ("serial.tools.list_ports", "PIL.Image", "webview", "bleak", "cat_printer", "dolewa_printer",
                 "bleak.backends.winrt.scanner", "bleak.backends.winrt.client"):
         try:
             __import__(mod)
