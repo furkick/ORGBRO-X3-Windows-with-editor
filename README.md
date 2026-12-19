@@ -54,7 +54,10 @@ with no saving and reloading of PNGs in between.
 * **Undo / redo** (Ctrl+Z / Ctrl+Y).
 * **Save / open layouts** as `.orgbro` files, with images embedded. There's a **Recent** list
   and **autosave**, which restores your last layout when the app reopens. Ctrl+S, Ctrl+O and
-  Ctrl+P work.
+  Ctrl+P work. Resized text editing boxes, printer selection (including its address or COM port),
+  and print settings are saved with the layout. Older layouts retain the current printer settings.
+  Non-default advanced settings open their panel when a layout is loaded. Preview and zoom
+  preferences remain per PC.
 * **Exact 1-bit preview** of what will print, with sticker outlines and the 57 mm paper edge
   shown on screen only.
 
@@ -148,6 +151,20 @@ The protocol was implemented from the public-domain description in NaitLee's
 [kitty-printer](https://github.com/NaitLee/kitty-printer) projects, which power
 print.unseen-site.fun. Its command stream is tested byte-for-byte against that reference. No code
 from those (AGPL/GPL) apps is included.
+
+### Dolewa LX-D8 (Bluetooth LE)
+
+Select **Dolewa LX-D8**, turn the printer on, close other apps connected to it, and click
+**Scan**. This mode uses a 384-dot head and 57/58 mm paper. It uses the LX-D8 / BH-01
+protocol, not the Cat printer protocol. In **Advanced print settings**, adjust the continuous-roll
+end margin (20 dots by default; 0 removes the added margin), packet delay, and darkness.
+Darkness works only when the printer reports support; otherwise a warning appears in the log.
+The printer can override packet delay with its own pacing hint. Sticker dimensions and gaps
+are unchanged by the end-margin setting. The hardware may still leave some blank paper; speed
+and post-print feed commands are not available. Cancelling may leave a partially transferred print.
+
+The LX protocol behavior was informed by [TiMini-Print](https://github.com/Dejniel/TiMini-Print).
+Basic printing has been confirmed on an LX-D8; the adjustable settings have not yet been tested on hardware.
 
 ### Under the hood
 * `cat_printer.py` contains the cat printer protocol and the Bluetooth LE transport. It uses
